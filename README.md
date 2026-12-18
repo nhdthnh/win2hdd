@@ -1,0 +1,60 @@
+# WinRescue 1Click
+
+Cài lại Windows 10/11 ngay từ ổ cứng (không cần USB boot), kèm bộ công cụ cứu hộ. Một file exe portable, miễn phí.
+
+## Dùng
+
+Chép `dist\WinRescue.exe` vào USB và chạy bằng quyền Administrator. Tool tự tạo cạnh exe: `Apps\`
+(kho phần mềm offline). Nhật ký `Apps\WinRescue.log` chỉ có khi cài Windows hoặc gặp lỗi.
+
+Cấu hình lưu ngay trong `WinRescue.exe` (luồng phụ NTFS), đi theo khi chép giữa các ổ NTFS. Chép đè bản mới hoặc
+gửi qua mạng thì cấu hình về mặc định. USB FAT32/exFAT không hỗ trợ nên tool dùng `Apps\settings.json`.
+
+| Tình huống | Cách làm |
+|---|---|
+| Windows còn chạy, muốn cài lại ổ C: | Cài lại Windows → chọn ISO → chọn C: → khởi động lại khi được nhắc |
+| Windows hỏng, SSD mới | Boot USB WinPE → chạy tool → chọn phân vùng, hoặc bật "xóa cả ổ" |
+| Không vào được Windows | Boot USB WinPE → Công cụ cứu hộ → Nạp lại boot |
+
+## Thử trên máy ảo
+
+1. Tạo VM: firmware UEFI, 4 GB RAM, ổ 60 GB trở lên. **Chụp snapshot** trước mỗi lần thử.
+2. Cài sẵn Windows 10/11 trong VM rồi chép exe và file ISO vào **trong** VM.
+3. Thử cài lại C: với vùng đệm "Tự tạo", rồi thử với một phân vùng D: riêng.
+4. Thử hủy ở màn hình "Sẵn sàng" để kiểm tra máy được trả về như cũ.
+
+Khi lỗi, lấy: `Apps\WinRescue.log` cạnh exe, `<ổ đệm>:\WRSETUP\<mã>\engine.log` và `dism.log`, `C:\WRLogs\post.log`.
+
+## Nguyên tắc an toàn
+
+- Mọi kiểm tra chạy trước khi format. Hủy hoặc lỗi trước bước đó thì máy được hoàn nguyên.
+- WinPE chỉ được khởi động một lần; hỏng giữa chừng thì lần sau máy vào lại Windows cũ.
+- Đích và phân vùng boot được nhận bằng file đánh dấu, không đoán theo ký tự ổ đĩa.
+
+## Giới hạn
+
+- Chỉ Windows 10/11 x64 (x86 khi Legacy). Không hỗ trợ ARM, `install.swm`.
+- Không kèm công cụ kích hoạt. Office, WinRAR cần bản quyền của người dùng.
+- Token Telegram và mật khẩu lưu **không mã hóa** nếu bật "Nhớ mật khẩu và token trên USB".
+
+## Thêm phần mềm riêng
+
+Đặt file vào `Apps\custom\` và tạo `apps.json` cạnh exe:
+
+```json
+[{"id": "mayin", "name": "Driver máy in", "group": 2,
+  "items": [{"file": "Apps/custom/printer.exe", "args": "/S"}]}]
+```
+
+## Tự build
+
+`powershell -ExecutionPolicy Bypass -File build.ps1` (cần Python 3.12).
+
+## Cập nhật
+
+Khi có mạng, tool tự kiểm tra [GitHub Releases](https://github.com/nhdthnh/win2hdd/releases) lúc mở. Có bản mới thì góc
+trên bên phải hiện nút **Cập nhật**: tool tải `WinRescue.exe` mới, đối chiếu SHA256 do GitHub tính, thay file, giữ
+nguyên cấu hình rồi tự mở lại.
+
+Phát hành bản mới (người bảo trì): tăng `VERSION` trong `wr/__init__.py`, commit, rồi chạy
+`python release.py "ghi chú"`.

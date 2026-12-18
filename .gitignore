@@ -1,0 +1,10 @@
+.venv/
+build/
+dist/
+*.spec
+__pycache__/
+settings.json
+Apps/
+WinRescue.log
+*.part
+*.old.exe
