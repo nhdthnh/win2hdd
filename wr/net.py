@@ -18,9 +18,17 @@ from .util import Cancelled, ToolError, human, log, run
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) WinRescue/1.0"
 MCT = {"Windows 11": "https://go.microsoft.com/fwlink/?LinkId=2156292",
        "Windows 10": "https://go.microsoft.com/fwlink/?LinkId=841361"}
+# Link ISO trực tiếp của Microsoft Evaluation Center (bản tiếng Anh, x64, dùng thử 90 ngày).
+# Trang tải ISO Windows 11/10 thường chặn tải tự động nên chỉ mở bằng trình duyệt.
+EVAL_ISO = {
+    "Windows 11 Enterprise 24H2": 2289031,
+    "Windows 11 Enterprise LTSC 2024": 2289029,
+    "Windows 11 IoT Enterprise LTSC 2024": 2270353,
+    "Windows 10 Enterprise 22H2": 2208844,
+    "Windows 10 Enterprise LTSC 2021": 2195404,
+    "Windows Server 2022": 2195280,
+}
 LTSC_PAGES = {
-    "Windows 11 LTSC (dùng thử)": "https://www.microsoft.com/evalcenter/evaluate-windows-11-iot-enterprise-ltsc",
-    "Windows 10 LTSC (dùng thử)": "https://www.microsoft.com/evalcenter/evaluate-windows-10-enterprise",
     "ISO Windows 11": "https://www.microsoft.com/software-download/windows11",
     "ISO Windows 10": "https://www.microsoft.com/software-download/windows10ISO",
 }
@@ -70,6 +78,23 @@ def file_hash(path, algo, on_pct=None, cancel=None):
             if on_pct:
                 on_pct(done * 100 / max(total, 1))
     return h.hexdigest().lower()
+
+
+def eval_iso(name):
+    """(link thật, tên file, dung lượng) của ISO dùng thử; chỉ chấp nhận file .iso trên máy chủ Microsoft."""
+    url = f"https://go.microsoft.com/fwlink/?linkid={EVAL_ISO[name]}&clcid=0x409&culture=en-us&country=us"
+    try:
+        with opener(url, {"Range": "bytes=0-0"}) as r:
+            final = r.geturl()
+            rng = r.headers.get("Content-Range", "").rsplit("/", 1)[-1]
+            size = int(rng) if rng.isdigit() else int(r.headers.get("Content-Length") or 0)
+    except urllib.error.HTTPError as e:
+        raise ToolError(f"Microsoft trả lỗi {e.code} cho {name}.")
+    u = urllib.parse.urlsplit(final)
+    fname = urllib.parse.unquote(u.path.rsplit("/", 1)[-1])
+    if not (u.hostname or "").endswith(".microsoft.com") or not fname.lower().endswith(".iso") or size < 1 << 30:
+        raise ToolError(f"Microsoft đã đổi link tải {name}. Hãy cập nhật tool lên bản mới hơn.")
+    return final, fname, size
 
 
 def remote_name(url):

@@ -811,11 +811,19 @@ class App(ctk.CTk):
 
         c = card(self.body)
         c.pack(fill="x")
-        label(c, "Trang chính thức của Microsoft (mở bằng trình duyệt)", 14, weight="bold").pack(anchor="w", padx=16, pady=(12, 6))
+        label(c, "ISO chính thức của Microsoft · Enterprise / LTSC / Server", 14, weight="bold").grid(
+            row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(12, 6))
+        self.cb_iso = combo(c, list(net.EVAL_ISO), width=330)
+        self.cb_iso.grid(row=1, column=0, padx=(16, 8), sticky="w")
+        button(c, "Tải ISO", self._get_eval, True, width=90).grid(row=1, column=1, sticky="w")
         row = ctk.CTkFrame(c, fg_color=CARD)
-        row.pack(anchor="w", padx=12, pady=(0, 14))
+        row.grid(row=1, column=2, sticky="e", padx=12)
+        label(row, "ISO Home/Pro (trình duyệt):", 12, MUTED).pack(side="left", padx=(0, 4))
         for t, u in net.LTSC_PAGES.items():
-            button(row, t, lambda u=u: webbrowser.open(u)).pack(side="left", padx=4)
+            button(row, t.replace("ISO ", ""), lambda u=u: webbrowser.open(u), width=110).pack(side="left", padx=4)
+        c.grid_columnconfigure(2, weight=1)
+        label(c, "Bản dùng thử 90 ngày, tiếng Anh, tải trực tiếp từ máy chủ Microsoft. Kích hoạt bằng key bản quyền "
+                 "Enterprise/LTSC của bạn.", 12, MUTED).grid(row=2, column=0, columnspan=3, sticky="w", padx=16, pady=(6, 12))
         self._catalog(self.cb_prod.get())
 
     def _catalog(self, prod):
@@ -880,6 +888,16 @@ class App(ctk.CTk):
             if d:
                 self._download(url, d / r[0], r[1], sha256=sha or None)
         self.task(lambda: net.remote_name(url), done)
+
+    def _get_eval(self):
+        name = self.cb_iso.get()
+
+        def done(r):
+            url, fname, size = r
+            d = self._folder(size)
+            if d:
+                self._download(url, d / fname, size)
+        self.task(lambda: net.eval_iso(name), done)
 
     def _download(self, url, dst, size, **hashes):
         self._progress("Đang tải bộ cài", str(dst))

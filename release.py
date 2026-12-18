@@ -51,6 +51,7 @@ def call(method, url, tok, data=None, ctype="application/json"):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     notes = sys.argv[1] if len(sys.argv) > 1 else ""
     tag = f"v{VERSION}"
     if git("status", "--porcelain"):
