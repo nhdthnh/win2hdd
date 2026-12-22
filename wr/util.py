@@ -232,6 +232,36 @@ def save_settings(data: dict):
     raise err or OSError("ghi xong nhưng đọc lại không khớp")
 
 
+def _profile_dir() -> Path:
+    return app_dir() / "Apps" / "profiles"
+
+
+def _profile_file(name: str) -> Path:
+    safe = re.sub(r'[\\/:*?"<>|]', "_", name.strip()).strip(" .")
+    if not safe:
+        raise ToolError("Tên cấu hình không hợp lệ.")
+    return _profile_dir() / f"{safe[:60]}.json"
+
+
+def list_profiles() -> list:
+    """Cấu hình đã lưu trên USB (Apps\\profiles), để dùng lại cho máy khác."""
+    d = _profile_dir()
+    return sorted((p.stem for p in d.glob("*.json")), key=str.lower) if d.is_dir() else []
+
+
+def save_profile(name: str, data: dict):
+    f = _profile_file(name)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
+
+
+def load_profile(name: str) -> dict:
+    d = load_json(_profile_file(name), None)
+    if not isinstance(d, dict):
+        raise ToolError(f"Không đọc được cấu hình '{name}'.")
+    return d
+
+
 class SafeReader:
     """Đọc file nguồn trên USB. USB chập chờn thì chờ nó nối lại rồi đọc tiếp đúng chỗ dang dở.
 

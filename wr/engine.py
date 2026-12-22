@@ -14,9 +14,9 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import apps, disks, iso, unattend, wim
+from . import apps, disks, drivers, iso, tweaks, unattend, wim
 from .util import (Cancelled, SafeReader, ToolError, app_dir, copy_stream, diskpart, human, in_winpe, is_admin,
-                   is_uefi, keep_awake, keep_log, log, res, run, system_drive)
+                   is_uefi, keep_awake, keep_log, log, powershell, res, run, system_drive)
 
 GB = 1 << 30
 AUTO = "AUTO"
@@ -24,6 +24,14 @@ BUFFER_LABEL = "WRBUFFER"
 USER_DIRS = ("Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music")
 GUID = re.compile(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}")
 STORAGE_CLASSES = ("{4d36e97b-e325-11ce-bfc1-08002be10318}", "{4d36e96a-e325-11ce-bfc1-08002be10318}")
+# Cách cài: (tiêu đề, giữ được, mất, nhãn cảnh báo)
+MODES = {
+    "upgrade": ("Sửa / nâng cấp Windows", "Ứng dụng · Dữ liệu · Tài khoản", "", ""),
+    "keepdata": ("Cài lại, giữ tài khoản, dữ liệu", "Dữ liệu · Tài khoản", "Ứng dụng", ""),
+    "oldkeep": ("Cài sạch, giữ bản cũ", "Bản cũ vào Windows.old", "", "Cẩn thận"),
+    "clean": ("Cài sạch hoàn toàn", "Driver", "Toàn bộ ổ đích", "Xóa ổ"),
+}
+SETUP_MODES = ("upgrade", "keepdata")      # chạy setup.exe, không qua WinPE
 
 
 @dataclass
@@ -36,9 +44,20 @@ class Job:
     opts: dict = field(default_factory=dict)
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
+    checks: list = field(default_factory=list)   # bảng kiểm tra máy: (điều kiện, đạt?, ghi chú, bắt buộc)
+
     @property
     def wipe(self):
         return self.part is None
+
+    @property
+    def mode(self):
+        m = self.opts.get("mode", "clean")
+        return m if m in MODES else "clean"
+
+    @property
+    def setup_mode(self):
+        return self.mode in SETUP_MODES
 
     @property
     def reboot_mode(self):
@@ -66,7 +85,18 @@ def same_disk(a, b):
 
 
 def validate(job, all_disks=None):
-    """Trả về (lỗi, cảnh báo). Có lỗi thì không được chạy."""
+    """Trả về (lỗi, cảnh báo) và điền job.checks. Có lỗi thì không được chạy."""
+    if job.setup_mode:
+        from . import upgrade
+        err, warn = upgrade.validate(job)
+    else:
+        err, warn = _validate(job, all_disks)
+    job.checks = preflight(job, err)
+    err += [f"{c[0]}: {c[2]}" for c in job.checks if c[1] is False and c[3]]
+    return err, warn
+
+
+def _validate(job, all_disks=None):
     ds = all_disks if all_disks is not None else disks.scan()
     err, warn = [], []
     uefi = is_uefi()
@@ -172,19 +202,116 @@ def validate(job, all_disks=None):
                 need += user_data_size(job)
             if sp.free < need:
                 err.append(f"Phân vùng đệm {job.stage}: còn {human(sp.free)}, cần {human(need)}.")
+    old = job.mode == "oldkeep"
+    if old:
+        if job.wipe:
+            err.append("'Cài sạch, giữ bản cũ' không dùng được với lựa chọn xóa cả ổ.")
+        elif not cur.has_windows:
+            err.append(f"{cur.letter}: không có Windows để giữ lại. Hãy chọn 'Cài sạch hoàn toàn'.")
+        else:
+            want = job.image.size + 6 * GB + (need + 5 * GB if job.stage == AUTO else 0)
+            if cur.free < want:
+                err.append(f"Giữ bản cũ cần {human(want)} trống trên {cur.letter}: (đang còn {human(cur.free)}). "
+                           "Hãy dọn bớt hoặc chọn 'Cài sạch hoàn toàn'.")
     if o.get("backup_data") and (job.wipe or not p.has_windows):
         err.append("Không có Windows trên phân vùng đích để sao lưu dữ liệu người dùng.")
-    if not o.get("backup_data") and not job.wipe and p.has_windows:
+    if not old and not o.get("backup_data") and not job.wipe and p.has_windows:
         warn.append("Chưa bật sao lưu: Desktop, Documents, Downloads trên đích sẽ mất vĩnh viễn.")
-    if job.reboot_mode and not _on_ac():
-        warn.append("Laptop đang chạy pin. Hãy cắm sạc trước khi cài.")
     return err, warn
 
 
-def _on_ac():
+def _power():
+    """(cắm điện?, có pin?)"""
     buf = (ctypes.c_ubyte * 12)()
     ctypes.windll.kernel32.GetSystemPowerStatus(buf)
-    return buf[0] != 0
+    return buf[0] != 0, buf[1] not in (128, 255)
+
+
+def _ram() -> int:
+    class Mem(ctypes.Structure):
+        _fields_ = [("n", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
+                   [(x, ctypes.c_ulonglong) for x in ("total", "a", "b", "c", "d", "e", "f")]
+    m = Mem()
+    m.n = ctypes.sizeof(m)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    return m.total
+
+
+def _key_exists(path) -> bool:
+    import winreg
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path))
+        return True
+    except OSError:
+        return False
+
+
+def pending_reboot() -> bool:
+    """Windows đang chờ khởi động lại để hoàn tất cập nhật."""
+    return any(_key_exists(k) for k in (
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
+
+
+def secure_boot_on() -> bool:
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\SecureBoot\State") as k:
+            return winreg.QueryValueEx(k, "UEFISecureBootEnabled")[0] == 1
+    except OSError:
+        return False
+
+
+_revoked = None
+
+
+def pca2011_revoked() -> bool:
+    """Máy đã đưa chứng chỉ khởi động cũ (PCA 2011) vào danh sách cấm DBX: WinPE ký bằng nó sẽ bị chặn."""
+    global _revoked
+    if _revoked is None:
+        import base64
+        try:
+            out = powershell("[Convert]::ToBase64String((Get-SecureBootUEFI dbx).Bytes)", check=False)
+            raw = base64.b64decode("".join(out.split()) or b"", validate=False)
+        except (ToolError, ValueError):
+            raw = b""
+        _revoked = b"Windows Production PCA 2011" in raw
+    return _revoked
+
+
+def preflight(job, err) -> list:
+    """Bảng 'Kiểm tra máy trước': (điều kiện, đạt? True/False, ghi chú, bắt buộc). Hàng bắt buộc chưa đạt chặn cài."""
+    rows, strict = [], job.reboot_mode or job.setup_mode
+    ac, batt = _power()
+    rows.append(("Đang cắm sạc", ac or not batt, "máy bàn" if not batt else "đang cắm" if ac else
+                 "đang chạy pin, hãy cắm sạc", strict))
+    total = _ram()
+    m = re.match(r"\d+", job.image.build)
+    need = 4 * GB if m and int(m.group()) >= 22000 else 2 * GB
+    rows.append(("Đủ RAM", total >= need - (256 << 20), f"{human(total)}, cần {human(need)}", True))
+    if job.setup_mode:
+        free = job.part.free if job.part else 0
+        rows.append(("Đủ chỗ trống cho Windows Setup", free >= 20 * GB, f"{human(free)} trống trên ổ Windows", False))
+    else:
+        bad = any("đệm" in e for e in err)
+        where = "tự tạo" if job.stage == AUTO else f"{job.stage}:"
+        rows.append(("Có chỗ chép tạm (ổ khác ổ đích)", not bad, f"vùng đệm {where}" if not bad else "xem lỗi bên dưới", False))
+    if in_winpe():
+        rows.append(("Không chờ khởi động lại", True, "đang chạy WinPE", False))
+    else:
+        p = pending_reboot()
+        rows.append(("Không chờ khởi động lại", not p, "Windows đang chờ khởi động lại để xong cập nhật, hãy "
+                     "khởi động lại rồi mở tool" if p else "không có cập nhật dang dở", strict))
+    if not job.reboot_mode or job.setup_mode or not is_uefi():
+        rows.append(("Secure Boot cho phép khởi động Windows mới", True, "không cần khởi động qua WinPE", False))
+    elif not secure_boot_on():
+        rows.append(("Secure Boot cho phép khởi động Windows mới", True, "Secure Boot đang tắt", False))
+    elif pca2011_revoked():
+        rows.append(("Secure Boot cho phép khởi động Windows mới", True,
+                     "máy đã chặn chứng chỉ cũ, tool sẽ kiểm tra chữ ký WinPE khi dựng", False))
+    else:
+        rows.append(("Secure Boot cho phép khởi động Windows mới", True, "chứng chỉ khởi động còn hiệu lực", False))
+    return rows
 
 
 def user_folders(root):
@@ -393,6 +520,8 @@ class Runner:
                           check=False, on_pct=self.pct, cancel=self.cancel)
                 if "successfully" not in out:
                     self.ui("line", "Cảnh báo: sao lưu driver không trọn vẹn.")
+                if drivers.filter_export(self.dir / "drivers", o.get("driver_groups", drivers.IDS)):
+                    self.ui("line", "Chỉ mang theo các nhóm driver đã chọn.")
         if o.get("wifi") and not in_winpe():
             self.step("Sao lưu cấu hình Wi-Fi")
             (post / "wifi").mkdir()
@@ -411,7 +540,7 @@ class Runner:
                     if n.startswith("sources/sxs/") and "netfx3" in n:
                         (post / "sxs").mkdir(exist_ok=True)
                         copy_stream(i.open(n), post / "sxs" / Path(n).name, i.size(n))
-        apps.stage(o, post, j.id)
+        apps.stage({**o, "mode_title": MODES[j.mode][0], "preset": tweaks.preset_of(o.get("tweaks", ()))}, post, j.id)
         for n in ("post.ps1", "post.cmd"):
             shutil.copy(res("payload") / n, post / n)
         (self.dir / "unattend.xml").write_text(
@@ -471,6 +600,10 @@ class Runner:
                 break
         else:
             raise ToolError("WinPE không có winload phù hợp với kiểu khởi động của máy.")
+        if is_uefi() and secure_boot_on() and pca2011_revoked() and \
+                b"Windows UEFI CA 2023" not in (m / self.winload.lstrip("\\")).read_bytes():
+            raise ToolError("Máy đã chặn chứng chỉ Secure Boot cũ (PCA 2011) nên WinPE trong bộ cài này sẽ không khởi "
+                            "động được.\nHãy dùng ISO Windows phát hành từ 2025 trở đi, hoặc tạm tắt Secure Boot trong BIOS.")
         self.step("Lưu WinPE")
         run(["dism", "/English", "/Unmount-Image", f"/MountDir:{m}", "/Commit"], on_pct=self.pct)
         self.mounted = None
@@ -522,7 +655,8 @@ class Runner:
             f'set "JOB={j.id}"', f'set "WIMREL={self.wimrel}"', f'set "WIMINDEX={j.image.index}"',
             f'set "FW={"UEFI" if is_uefi() else "BIOS"}"',
             f'set "BOOT_IS_TARGET={int(self.boot_is_target)}"',
-            f'set "OLD_ENTRIES={" ".join(old)}"', ""]), "ascii")
+            f'set "OLD_ENTRIES={" ".join(old)}"', f'set "MODE={"OLD" if j.mode == "oldkeep" else "CLEAN"}"', ""]),
+            "ascii")
 
     def _bcd(self):
         self.step("Tạo mục khởi động một lần")
@@ -554,7 +688,9 @@ class Runner:
         if self.cancel():
             raise Cancelled()
         fail = []
-        names = {"1": "Kiểm tra lần cuối", "2": "Format phân vùng đích", "3": "Bung Windows",
+        names = {"1": "Kiểm tra lần cuối",
+                 "2": "Chuyển Windows cũ vào Windows.old" if self.j.mode == "oldkeep" else "Format phân vùng đích",
+                 "3": "Bung Windows",
                  "4": "Nạp driver", "5": "Chép cấu hình và phần mềm", "6": "Tạo file khởi động",
                  "7": "Dọn dẹp"}
 

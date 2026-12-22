@@ -25,6 +25,11 @@ OFFICE = {
     "Office LTSC Pro Plus 2024 (Volume)": ("ProPlus2024Volume", "PerpetualVL2024"),
     "Office LTSC Pro Plus 2021 (Volume)": ("ProPlus2021Volume", "PerpetualVL2021"),
 }
+# Bộ chọn sẵn ở tab phần mềm (id không có trong catalog thì bỏ qua)
+PRESETS = {
+    "Tối thiểu": ["chrome", "7zip", "evkey", "vcredist"],
+    "Thiết yếu": ["chrome", "zalo", "ultraviewer", "7zip", "evkey", "foxit", "onlyoffice", "vcredist", "vlc"],
+}
 SILENT = {"nullsoft": "/S", "inno": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-",
           "burn": "/quiet /norestart", "msi": "/qn /norestart", "wix": "/qn /norestart"}
 RAW = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/"
@@ -231,6 +236,7 @@ def stage(opts, post: Path, job_id: str):
         items.append({"id": a["id"], "name": a["name"], "winget": a.get("winget_id", ""),
                       "startup": bool(a.get("startup")), "items": out})
     cfg = {"job": job_id, "computer": opts.get("computer", ""), "tweaks": list(opts.get("tweaks", ())), "apps": items,
+           "title": opts.get("mode_title", ""), "preset": opts.get("preset", ""),
            "telegram_token": opts.get("telegram_token", ""), "telegram_chat": opts.get("telegram_chat", ""),
            "remote_password": opts.get("remote_password", "") if "rustdesk" in opts.get("apps", ()) else "",
            "autologon": not opts.get("password"),

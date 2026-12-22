@@ -34,6 +34,7 @@ echo target=%T% boot=%B% img=%IMG% >>"%LOG%"
 set "TRY=0"
 :again
 set /a TRY+=1
+if /i "%MODE%"=="OLD" goto :keepold
 call :step 2 "Format phan vung dich %T%"
 set "WIPED=1"
 format %T% /FS:NTFS /Q /Y /X /V:Windows >>"%LOG%" 2>&1
@@ -43,6 +44,34 @@ if errorlevel 1 (
   diskpart /s "%STAGE%\fmt.txt" >>"%LOG%" 2>&1
   if errorlevel 1 call :fail "Khong format duoc %T%" & goto :stop
 )
+goto :apply
+
+:keepold
+rem Cai sach nhung khong format: chuyen Windows cu vao Windows.old (lay lai duoc file, tai khoan cu)
+if %TRY% GTR 1 (
+  call :step 2 "Xoa ban cai do dang tren %T%"
+  for %%D in ("Windows" "Program Files" "Program Files (x86)" "ProgramData" "Users" "PerfLogs" "Recovery") do if exist "%T%\%%~D" rd /s /q "%T%\%%~D" >>"%LOG%" 2>&1
+  goto :apply
+)
+call :step 2 "Chuyen Windows cu vao %T%\Windows.old"
+set "OLD=%T%\Windows.old"
+for /L %%N in (1,1,9) do if exist "%OLD%" if not exist "%T%\Windows.old.%%N" ren "%OLD%" "Windows.old.%%N" >>"%LOG%" 2>&1
+if exist "%OLD%" call :fail "Da co qua nhieu thu muc Windows.old tren %T%" & goto :stop
+mkdir "%OLD%" >>"%LOG%" 2>&1
+call :moveold "Windows"
+if exist "%T%\Windows\System32" (
+  rd "%OLD%" >nul 2>&1
+  call :fail "Khong chuyen duoc thu muc Windows cu"
+  goto :stop
+)
+set "WIPED=1"
+for %%D in ("Program Files" "Program Files (x86)" "ProgramData" "Users" "PerfLogs" "Recovery") do call :moveold "%%~D"
+attrib +h "%OLD%\ProgramData" >nul 2>&1
+rd "%T%\Documents and Settings" >nul 2>&1
+for %%F in (pagefile.sys hiberfil.sys swapfile.sys) do del /f /q /a "%T%\%%F" >nul 2>&1
+for %%D in ("Program Files" "ProgramData" "Users") do if exist "%T%\%%~D" call :fail "Khong chuyen duoc %%~D vao Windows.old" & goto :stop
+
+:apply
 call :step 3 "Bung Windows len %T% (lan %TRY%)"
 dism /English /Apply-Image "/ImageFile:%IMG%" /Index:%WIMINDEX% /ApplyDir:%T%\ "/ScratchDir:%STAGE%\scratch" "/LogPath:%STAGE%\dism.log"
 if errorlevel 1 (
@@ -109,6 +138,12 @@ echo [[STEP %~1]] %~2
 echo ---- step %~1 %TIME% %~2 >>"%LOG%"
 exit /b 0
 
+:moveold
+if not exist "%T%\%~1" exit /b 0
+attrib -h -s -r "%T%\%~1" >nul 2>&1
+move "%T%\%~1" "%OLD%\%~1" >>"%LOG%" 2>&1
+exit /b 0
+
 :findboot
 for %%L in (%ALL%) do if exist "%%L:\WRBOOT_%JOB%.tag" set "B=%%L:"
 if defined B exit /b 0
@@ -149,7 +184,7 @@ if not defined WIPED (
 )
 rem Dat lai dau vet dich de co the chay lai engine bang tay
 >"%T%\WRTARGET_%JOB%.tag" echo retry
-echo   Phan vung dich da bi format nen Windows cu khong con.
+if /i "%MODE%"=="OLD" (echo   Windows cu da nam trong %T%\Windows.old, file cua ban van con.) else echo   Phan vung dich da bi format nen Windows cu khong con.
 echo   Nhat ky: %LOG%
 echo   Cua so lenh duoc giu lai. De thu lai, go:  "%STAGE%\engine.cmd" PE
 cmd /k

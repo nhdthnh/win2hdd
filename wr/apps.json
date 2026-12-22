@@ -9,6 +9,14 @@
    "items": [{"winget": "d/DucFabulous/UltraViewer"}]},
   {"id": "pdfx", "name": "PDF-XChange Viewer", "group": 0, "size_mb": 30, "winget_id": "TrackerSoftware.PDF-XChangeViewer",
    "items": [{"winget": "t/TrackerSoftware/PDF-XChangeViewer"}]},
+  {"id": "firefox", "name": "Mozilla Firefox", "group": 0, "size_mb": 70, "winget_id": "Mozilla.Firefox",
+   "items": [{"winget": "m/Mozilla/Firefox"}]},
+  {"id": "telegram", "name": "Telegram Desktop", "group": 0, "size_mb": 50, "winget_id": "Telegram.TelegramDesktop",
+   "items": [{"winget": "t/Telegram/TelegramDesktop"}]},
+  {"id": "anydesk", "name": "AnyDesk", "group": 0, "size_mb": 10, "winget_id": "AnyDesk.AnyDesk",
+   "items": [{"winget": "a/AnyDesk/AnyDesk"}]},
+  {"id": "zoom", "name": "Zoom Workplace", "group": 0, "size_mb": 100, "winget_id": "Zoom.Zoom",
+   "items": [{"winget": "z/Zoom/Zoom"}]},
 
   {"id": "evkey", "name": "EVKey (gõ tiếng Việt)", "group": 1, "default": true, "size_mb": 10, "startup": true,
    "items": [{"github": "lamquangminh/EVKey", "match": "^EVKey\\.zip$", "kind": "zip", "exe": "x64/EVKey64.exe"}]},
@@ -20,6 +28,12 @@
    "items": [{"winget": "7/7zip/7zip"}]},
   {"id": "office", "name": "Microsoft Office (cần bản quyền)", "group": 1, "size_mb": 4500,
    "items": [{"winget": "m/Microsoft/OfficeDeploymentTool", "kind": "odt"}]},
+  {"id": "onlyoffice", "name": "ONLYOFFICE Desktop Editors", "group": 1, "size_mb": 300, "winget_id": "ONLYOFFICE.DesktopEditors",
+   "items": [{"winget": "o/ONLYOFFICE/DesktopEditors"}]},
+  {"id": "foxit", "name": "Foxit PDF Reader", "group": 1, "size_mb": 200, "winget_id": "Foxit.FoxitReader",
+   "items": [{"winget": "f/Foxit/FoxitReader"}]},
+  {"id": "sumatra", "name": "SumatraPDF", "group": 1, "size_mb": 15, "winget_id": "SumatraPDF.SumatraPDF",
+   "items": [{"winget": "s/SumatraPDF/SumatraPDF"}]},
 
   {"id": "vcredist", "name": "Visual C++ 2010–2022 (AIO)", "group": 2, "default": true, "size_mb": 80,
    "items": [{"winget": "m/Microsoft/VCRedist/2010/x64"}, {"winget": "m/Microsoft/VCRedist/2010/x86"},
@@ -30,6 +44,10 @@
    "items": [{"url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe", "kind": "directx", "signer": "Microsoft Corporation"}]},
   {"id": "klite", "name": "K-Lite Codec Pack", "group": 2, "size_mb": 70, "winget_id": "CodecGuide.K-LiteCodecPack.Standard",
    "items": [{"winget": "c/CodecGuide/K-LiteCodecPack/Standard"}]},
+  {"id": "vlc", "name": "VLC Media Player", "group": 2, "size_mb": 45, "winget_id": "VideoLAN.VLC",
+   "items": [{"winget": "v/VideoLAN/VLC"}]},
+  {"id": "qbittorrent", "name": "qBittorrent", "group": 2, "size_mb": 40, "winget_id": "qBittorrent.qBittorrent",
+   "items": [{"winget": "q/qBittorrent/qBittorrent"}]},
   {"id": "revo", "name": "Revo Uninstaller", "group": 2, "size_mb": 25, "winget_id": "RevoUninstaller.RevoUninstaller",
    "items": [{"winget": "r/RevoUninstaller/RevoUninstaller"}]}
 ]

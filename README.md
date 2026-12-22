@@ -16,6 +16,24 @@ gửi qua mạng thì cấu hình về mặc định. USB FAT32/exFAT không h�
 | Windows hỏng, SSD mới | Boot USB WinPE → chạy tool → chọn phân vùng, hoặc bật "xóa cả ổ" |
 | Không vào được Windows | Boot USB WinPE → Công cụ cứu hộ → Nạp lại boot |
 
+### Cách cài
+
+| Cách | Giữ lại | Ghi chú |
+|---|---|---|
+| Sửa / nâng cấp Windows | Ứng dụng, dữ liệu, tài khoản | Chạy `setup.exe /auto upgrade` của ISO; cần ISO cùng ngôn ngữ, build bằng hoặc mới hơn |
+| Cài lại, giữ tài khoản, dữ liệu | Dữ liệu, tài khoản | `setup.exe /auto dataonly`; ứng dụng bị gỡ |
+| Cài sạch, giữ bản cũ | Windows cũ trong `Windows.old` | Không format: chuyển Windows, Program Files, ProgramData, Users vào `Windows.old` rồi bung bản mới |
+| Cài sạch hoàn toàn | Driver (tùy chọn nhóm) | Format phân vùng đích |
+
+Hai cách đầu chỉ dùng được khi đang chạy Windows và cần file ISO; tối ưu và phần mềm cài sau chỉ áp dụng cho hai
+cách cài sạch. Trước khi cài, tool kiểm tra: cắm sạc, đủ RAM, chỗ chép tạm, Windows không chờ khởi động lại, Secure
+Boot cho phép khởi động WinPE. Hàng bắt buộc chưa đạt thì không cho cài. Chuẩn bị xong, tool đếm ngược 30 giây rồi tự
+khởi động lại; bấm **Hủy cài** để trả máy về như cũ.
+
+**Gói tối ưu** (Không, Cơ bản, Văn phòng, Gaming, Bảo mật tối đa, Tốc độ tối đa) tự tích các tinh chỉnh phù hợp.
+**Chọn gói driver** để chỉ mang theo một số nhóm (ổ cứng luôn được giữ). **Lưu cấu hình...** ghi toàn bộ lựa chọn vào
+`Apps\profiles\<tên>.json` trên USB để nạp lại cho máy khác.
+
 ## Thử trên máy ảo
 
 1. Tạo VM: firmware UEFI, 4 GB RAM, ổ 60 GB trở lên. **Chụp snapshot** trước mỗi lần thử.

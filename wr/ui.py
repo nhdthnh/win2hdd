@@ -11,9 +11,9 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import APP, TAGLINE, VERSION, apps, disks, engine, icons, net, rescue, tweaks, update, wim
-from .util import (Cancelled, ToolError, app_dir, human, in_winpe, is_admin, is_uefi, keep_log, load_settings, log, res, save_settings,
-                   system_drive)
+from . import APP, TAGLINE, VERSION, apps, disks, drivers, engine, icons, net, rescue, tweaks, update, upgrade, wim
+from .util import (Cancelled, ToolError, app_dir, human, in_winpe, is_admin, is_uefi, keep_log, list_profiles, load_profile,
+                   load_settings, log, res, save_profile, save_settings, system_drive)
 
 BG, CARD, LINE = "#F3F5FA", "#FFFFFF", "#D5DBE7"
 INK, MUTED = "#17202F", "#5C6880"
@@ -23,7 +23,9 @@ SECRETS = ("password", "telegram_token", "telegram_chat", "remote_password")
 DEFAULTS = {"computer": "MY-PC", "user": "Admin", "password": "", "telegram_token": "", "telegram_chat": "",
             "remote_password": "", "remember": False, "reboot_after": True, "keep_stage": False,
             "drivers": True, "wifi": True, "backup_data": False, "office": next(iter(apps.OFFICE)),
-            "tweaks": tweaks.DEFAULT, "apps": [a["id"] for a in apps.catalog() if a.get("default")]}
+            "tweaks": tweaks.DEFAULT, "apps": [a["id"] for a in apps.catalog() if a.get("default")],
+            "mode": "clean", "driver_groups": list(drivers.IDS)}
+COUNTDOWN = 30      # giây chờ trước khi tự khởi động lại để cài
 
 
 FAMILY = "Tahoma" if in_winpe() else "Segoe UI"     # WinPE thường thiếu Segoe UI kiểu thường
@@ -348,7 +350,7 @@ class App(ctk.CTk):
         self.clear("Cài lại Windows", "Không có gì bị xóa cho tới khi bạn xác nhận ở bước cuối")
         bar = ctk.CTkFrame(self.body, fg_color=BG)
         bar.pack(side="bottom", fill="x", pady=(12, 0))
-        button(bar, "Tiếp tục: kiểm tra và xác nhận  →", self._review, True, width=280, height=42).pack(side="right")
+        button(bar, "Chuẩn bị cài: kiểm tra máy  →", self._review, True, width=260, height=42).pack(side="right")
         button(bar, "Tùy chọn & phần mềm", self.options, height=42).pack(side="right", padx=10)
         self.hint = label(bar, "", 12, MUTED)
         self.hint.pack(side="left")
@@ -364,36 +366,159 @@ class App(ctk.CTk):
         e = entry(row, self.v_src)
         e.pack(side="left", fill="x", expand=True)
         e.bind("<Return>", lambda _: self._load(self.v_src.get()))
-        self.cb_img = combo(a, ["Chưa chọn file ISO / WIM / ESD"], width=600)
-        self.cb_img.grid(row=2, column=0, sticky="w", padx=16, pady=(8, 12))
+        self.cb_img = combo(row, ["Chưa chọn file ISO / WIM / ESD"], width=360)
+        self.cb_img.pack(side="right", padx=(8, 0))
+        row.grid_configure(pady=(0, 12))
         if self.source:
             self._show_images()
 
+        m = card(self.body)
+        m.pack(fill="x", pady=(0, 10))
+        label(m, "2.  Cách cài", 14, weight="bold").grid(row=0, column=0, columnspan=4, sticky="w", padx=16, pady=(10, 4))
+        self.mode_tiles = {}
+        for i, (k, (t, keep, lose, tag)) in enumerate(engine.MODES.items()):
+            f = ctk.CTkFrame(m, fg_color=CARD, border_width=2, border_color=LINE, corner_radius=8, cursor="hand2")
+            f.grid(row=1, column=i, sticky="nsew", padx=(16 if i == 0 else 6, 16 if i == 3 else 0), pady=(0, 10))
+            m.grid_columnconfigure(i, weight=1, uniform="m")
+            parts = [label(f, t, 13, weight="bold", height=18)]
+            parts[0].grid(row=0, column=0, sticky="w", padx=(10, 4), pady=(6, 0))
+            if tag:
+                parts.append(label(f, tag, 11, RED if tag == "Xóa ổ" else AMBER, "bold", height=18))
+                parts[-1].grid(row=0, column=1, sticky="e", padx=(0, 10), pady=(6, 0))
+            f.grid_columnconfigure(1, weight=1)
+            parts.append(label(f, "✓ " + keep + ("   ✕ " + lose if lose else ""), 12, GREEN if not lose else MUTED,
+                               height=18))
+            parts[-1].grid(row=1, column=0, columnspan=2, sticky="w", padx=10, pady=(0, 7))
+            for w in [f] + parts:
+                w.bind("<Button-1>", lambda e, k=k: self._set_mode(k))
+            self.mode_tiles[k] = f
+
         c = card(self.body)
         c.pack(side="bottom", fill="x", pady=(10, 0))
-        label(c, "3.  Vùng đệm và những gì giữ lại", 14, weight="bold").grid(
-            row=0, column=0, columnspan=4, sticky="w", padx=16, pady=(10, 4))
+        label(c, "4.  Vùng đệm và những gì giữ lại", 14, weight="bold").grid(
+            row=0, column=0, columnspan=6, sticky="w", padx=16, pady=(10, 4))
         label(c, "Phân vùng đệm").grid(row=1, column=0, padx=(16, 8), pady=(0, 12))
         self.cb_stage = combo(c, ["Tự tạo"], width=230)
         self.cb_stage.grid(row=1, column=1, pady=(0, 12))
-        self.keep = {}
-        for i, (k, t) in enumerate((("drivers", "Driver"), ("wifi", "Wi-Fi"),
-                                    ("backup_data", "Desktop, Documents, Downloads, ảnh, video"))):
+        self.keep, self.keep_w = {}, []
+        for i, (k, t) in enumerate((("drivers", "Driver"), ("wifi", "Mang theo Wi-Fi"),
+                                    ("backup_data", "Sao lưu dữ liệu cá nhân"))):
             v = ctk.BooleanVar(value=self.opts[k])
             self.keep[k] = v
-            check(c, t, v).grid(row=1, column=2 + i, padx=(18, 0), pady=(0, 12))
+            w = check(c, t, v)
+            w.grid(row=1, column=2 + 2 * i, padx=(18, 0), pady=(0, 12))
+            self.keep_w.append(w)
+            if k == "drivers":
+                self.b_drv = button(c, self._drv_text(), self._driver_dialog, width=120, height=30)
+                self.b_drv.grid(row=1, column=3, padx=(6, 0), pady=(0, 12))
+                self.keep_w.append(self.b_drv)
+        self.l_setup = label(c, "", 12, MUTED)
+        self.l_setup.grid(row=2, column=0, columnspan=8, sticky="w", padx=16, pady=(0, 10))
 
         b = card(self.body)
         b.pack(fill="both", expand=True)
         top = ctk.CTkFrame(b, fg_color=CARD)
         top.pack(fill="x", padx=16, pady=(10, 2))
-        label(top, "2.  Cài vào đâu", 14, weight="bold").pack(side="left")
+        label(top, "3.  Cài vào đâu", 14, weight="bold").pack(side="left")
         self.v_wipe = ctk.BooleanVar(value=False)
-        check(top, "Hiện lựa chọn xóa cả ổ (SSD mới, đổi sang GPT)", self.v_wipe, command=self._targets).pack(side="right")
+        self.c_wipe = check(top, "Hiện lựa chọn xóa cả ổ (SSD mới, đổi sang GPT)", self.v_wipe, command=self._targets)
+        self.c_wipe.pack(side="right")
         self.tlist = ctk.CTkScrollableFrame(b, fg_color=CARD, corner_radius=0)
         self.tlist.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self.v_target = ctk.StringVar()
         self._targets()
+        self._set_mode(self.opts.get("mode", "clean"))
+
+    def _set_mode(self, k):
+        if k not in engine.MODES:
+            k = "clean"
+        self.opts["mode"] = k
+        for n, f in self.mode_tiles.items():
+            on = n == k
+            f.configure(border_color=BLUE if on else LINE, fg_color="#EAF2FC" if on else CARD)
+            for w in f.winfo_children():
+                w.configure(fg_color="#EAF2FC" if on else CARD)
+        setup = k in engine.SETUP_MODES
+        for w in self.keep_w + [self.cb_stage, self.c_wipe]:
+            w.configure(state="disabled" if setup else "normal")
+        if setup:
+            self.v_wipe.set(False)
+            self._targets()
+            sysk = next((key for key, (d, p) in self.tmap.items() if p and p.letter == system_drive()), "")
+            if sysk:
+                self.v_target.set(sysk)
+                self._stage_list()
+        self._setup_summary()
+
+    def _setup_summary(self):
+        o = self.opts
+        if o.get("mode") in engine.SETUP_MODES:
+            t = ("Windows Setup tự giữ " + ("ứng dụng, dữ liệu, tài khoản" if o["mode"] == "upgrade" else "dữ liệu, tài khoản") +
+                 "; không áp dụng tối ưu và phần mềm cài sau.")
+        else:
+            n = len(apps.selected(o))
+            t = (f"Thiết lập Windows mới: tài khoản {o['user']} · " + ("có mật khẩu" if o["password"] else "không mật khẩu") +
+                 f" · máy {o['computer']} · tối ưu: {tweaks.preset_of(o['tweaks'])} ({len(o['tweaks'])} mục)"
+                 f" · {n} phần mềm   —  bấm 'Tùy chọn & phần mềm' để thay đổi")
+        self.l_setup.configure(text=t)
+
+    def _drv_text(self):
+        g = self.opts.get("driver_groups", drivers.IDS)
+        return f"Chọn gói... ({len(set(g) | {drivers.LOCKED})}/{len(drivers.IDS)})"
+
+    def _driver_dialog(self):
+        d, p = self.tmap.get(self.v_target.get(), (None, None))
+        root = p.root if in_winpe() and p and p.has_windows else system_drive() + ":\\"
+        counts = drivers.scan(root)
+        w = ctk.CTkToplevel(self, fg_color=BG)
+        w.title("Nhóm driver mang theo")
+        w.transient(self)
+        w.resizable(False, False)
+        box = card(w)
+        box.pack(fill="both", expand=True, padx=16, pady=(16, 8))
+        label(box, "Driver của Windows này (đếm theo file .inf)", 13, MUTED).grid(row=0, column=0, columnspan=2,
+                                                                                    sticky="w", padx=14, pady=(10, 4))
+        cur = set(self.opts.get("driver_groups", drivers.IDS))
+        vs, ls = {}, {}
+        total = sum(counts.values())
+        v_all = ctk.BooleanVar(value=set(drivers.IDS) <= cur | {drivers.LOCKED})
+
+        def sync():
+            v_all.set(all(v.get() for v in vs.values()))
+            n = sum(counts[g] for g, v in vs.items() if v.get())
+            l_all.configure(text=f"{n}/{total}")
+            for g, v in vs.items():
+                ls[g].configure(text=f"{counts[g] if v.get() else 0}/{counts[g]}")
+
+        def all_():
+            for g, v in vs.items():
+                v.set(v_all.get() or g == drivers.LOCKED)
+            sync()
+        check(box, "Tất cả", v_all, command=all_).grid(row=1, column=0, sticky="w", padx=14, pady=4)
+        l_all = label(box, "", 13, MUTED)
+        l_all.grid(row=1, column=1, sticky="e", padx=14)
+        for i, (g, name, _) in enumerate(drivers.GROUPS, 2):
+            vs[g] = ctk.BooleanVar(value=g in cur or g == drivers.LOCKED)
+            cb = check(box, name + ("  (luôn giữ)" if g == drivers.LOCKED else ""), vs[g], command=sync)
+            if g == drivers.LOCKED:
+                cb.configure(state="disabled")
+            cb.grid(row=i, column=0, sticky="w", padx=(34, 14), pady=3)
+            ls[g] = label(box, "", 13, MUTED)
+            ls[g].grid(row=i, column=1, sticky="e", padx=14)
+        sync()
+
+        def ok():
+            self.opts["driver_groups"] = [g for g, v in vs.items() if v.get()]
+            self.b_drv.configure(text=self._drv_text())
+            self.save()
+            w.destroy()
+        bar = ctk.CTkFrame(w, fg_color=BG)
+        bar.pack(fill="x", padx=16, pady=(0, 16))
+        button(bar, "Xong", ok, True, width=100).pack(side="right")
+        button(bar, "Hủy", w.destroy, width=80).pack(side="right", padx=8)
+        label(bar, "Thiếu driver ổ cứng thì Windows mới không khởi động được, nên nhóm này luôn được giữ.", 11, MUTED,
+              wraplength=300).pack(side="left")
+        w.after(100, w.grab_set)
 
     def _browse(self):
         f = filedialog.askopenfilename(parent=self, title="Chọn bộ cài Windows", filetypes=[
@@ -502,27 +627,49 @@ class App(ctk.CTk):
         o, p, d = job.opts, job.part, job.disk
         where = f"Disk {d.number} · {d.model} · {human(d.size)}"
         names = [a["name"] for a in apps.selected(o)]
-        rows = [("Bộ cài", f"{job.image.name}  ·  {Path(job.source.path).name}"),
-                ("Sẽ bị xóa", f"TOÀN BỘ {where}" if job.wipe else
-                 f"Phân vùng {p.letter}: {p.label} ({human(p.size)}) trên {where}"),
-                ("Vùng đệm", "Tự tạo, tự gộp lại sau khi cài" if job.stage == engine.AUTO else f"{job.stage}: (dữ liệu giữ nguyên)"),
-                ("Giữ lại", ", ".join(t for k, t in (("drivers", "driver"), ("wifi", "Wi-Fi"),
-                                                     ("backup_data", "dữ liệu người dùng")) if o[k]) or "Không giữ gì"),
-                ("Tài khoản", f"{o['user']} trên máy {o['computer']}"),
-                ("Tinh chỉnh", f"{len(o['tweaks'])} mục"),
-                ("Phần mềm", ", ".join(names) or "Không"),
-                ("Cách chạy", "Khởi động lại vào WinPE rồi cài tự động" if job.reboot_mode else "Cài ngay trong cửa sổ này")]
+        mode = engine.MODES[job.mode][0]
+        if job.setup_mode:
+            rows = [("Bộ cài", f"{Path(job.source.path).name} (Windows Setup tự chọn phiên bản)"),
+                    ("Cách cài", mode),
+                    ("Sẽ bị xóa", "Ứng dụng đã cài trên " + p.letter + ":" if job.mode == "keepdata" else "Không xóa gì"),
+                    ("Cách chạy", "Windows Setup chuẩn bị ngay trong Windows, xong thì khởi động lại để cài")]
+        else:
+            drv = len(set(o.get("driver_groups", drivers.IDS)) | {drivers.LOCKED})
+            keep = [t for k, t in (("drivers", f"driver ({drv}/{len(drivers.IDS)} nhóm)"), ("wifi", "Wi-Fi"),
+                                   ("backup_data", "dữ liệu người dùng")) if o[k]]
+            rows = [("Bộ cài", f"{job.image.name}  ·  {Path(job.source.path).name}"),
+                    ("Cách cài", mode),
+                    ("Sẽ bị xóa", f"TOÀN BỘ {where}" if job.wipe else
+                     f"Không xóa: Windows cũ trên {p.letter}: chuyển vào {p.letter}:\\Windows.old" if job.mode == "oldkeep" else
+                     f"Phân vùng {p.letter}: {p.label} ({human(p.size)}) trên {where}"),
+                    ("Vùng đệm", "Tự tạo, tự gộp lại sau khi cài" if job.stage == engine.AUTO else f"{job.stage}: (dữ liệu giữ nguyên)"),
+                    ("Giữ lại", ", ".join(keep) or "Không giữ gì"),
+                    ("Tài khoản", f"{o['user']} trên máy {o['computer']}"),
+                    ("Gói tối ưu", f"{tweaks.preset_of(o['tweaks'])} · {len(o['tweaks'])} mục"),
+                    ("Phần mềm", ", ".join(names) or "Không"),
+                    ("Cách chạy", "Khởi động lại vào WinPE rồi cài tự động" if job.reboot_mode else "Cài ngay trong cửa sổ này")]
         for i, (a, b) in enumerate(rows):
-            hot = a == "Sẽ bị xóa"
-            label(c, a, 13, MUTED).grid(row=i, column=0, sticky="nw", padx=(12, 24), pady=5)
+            hot = a == "Sẽ bị xóa" and not b.startswith("Không")
+            label(c, a, 13, MUTED).grid(row=i, column=0, sticky="nw", padx=(12, 24), pady=4)
             label(c, b, 13, RED if hot else INK, "bold" if hot else "normal", wraplength=760).grid(
-                row=i, column=1, sticky="w", pady=5)
+                row=i, column=1, sticky="w", pady=4)
         r = len(rows)
+        t = ctk.CTkFrame(c, fg_color="#F7F9FC", border_width=1, border_color=LINE, corner_radius=8)
+        t.grid(row=r, column=0, columnspan=2, sticky="ew", padx=12, pady=(10, 4))
+        t.grid_columnconfigure(0, weight=1)
+        label(t, "Kiểm tra máy trước khi cài", 12, MUTED, "bold").grid(row=0, column=0, sticky="w", padx=12, pady=(6, 2))
+        label(t, "Kết quả", 12, MUTED, "bold").grid(row=0, column=1, sticky="w", padx=12, pady=(6, 2))
+        for i, (name, ok, note, need) in enumerate(job.checks, 1):
+            label(t, name, 13).grid(row=i, column=0, sticky="w", padx=12, pady=2)
+            res_ = "✓ Đạt" if ok else ("✕ Chưa đạt" if need else "! Lưu ý")
+            label(t, f"{res_}   ·  {note}", 13, GREEN if ok else RED if need else AMBER).grid(
+                row=i, column=1, sticky="w", padx=12, pady=2)
+        r += 1
         for msg, color, head in [(e, RED, "Chưa thể cài: ") for e in errors] + [(w, AMBER, "Lưu ý: ") for w in warns]:
             label(c, head + msg, 13, color, wraplength=900).grid(row=r, column=0, columnspan=2, sticky="w",
                                                                  padx=12, pady=(8 if r == len(rows) else 2, 2))
             r += 1
-        go = button(bar, "Bắt đầu cài đặt", lambda: self._start(job), True, width=220, height=42, state="disabled",
+        go = button(bar, "Chuẩn bị cài", lambda: self._start(job), True, width=220, height=42, state="disabled",
                     fg_color="#C9CFDA", hover_color="#8C1D17", text_color_disabled="#5C6880")
 
         def arm(on):
@@ -539,8 +686,11 @@ class App(ctk.CTk):
             v.trace_add("write", lambda *_: arm(v.get().strip().upper() == f"XOA {d.number}"))
         else:
             v = ctk.BooleanVar()
-            check(bar, f"Tôi hiểu mọi dữ liệu trên {p.letter}: sẽ bị xóa vĩnh viễn", v,
-                  command=lambda: arm(v.get())).pack(side="left")
+            text = {"upgrade": "Tôi đã sao lưu dữ liệu quan trọng (phòng khi Windows Setup gặp sự cố)",
+                    "keepdata": f"Tôi hiểu mọi ứng dụng trên {p.letter}: sẽ bị gỡ, chỉ giữ dữ liệu và tài khoản",
+                    "oldkeep": f"Tôi hiểu Windows cũ sẽ ngừng chạy, file cũ nằm trong {p.letter}:\\Windows.old"}.get(
+                job.mode, f"Tôi hiểu toàn bộ dữ liệu trên {p.letter}: sẽ bị xóa vĩnh viễn")
+            check(bar, text, v, command=lambda: arm(v.get())).pack(side="left")
 
     # ---- tiến trình ---------------------------------------------------
     def _progress(self, title, sub, cancel=True):
@@ -594,9 +744,10 @@ class App(ctk.CTk):
             self.b_cancel.configure(state="disabled")
 
     def _start(self, job):
-        self._progress("Đang chuẩn bị cài Windows", "Không tắt máy, không rút USB")
+        self._progress("Đang chuẩn bị cài Windows", engine.MODES[job.mode][0] + " · Không tắt máy, không rút USB")
         self.busy = True
-        r = engine.Runner(job, lambda k, v: self.post(self.on_engine, k, v), self.stop.is_set)
+        cls = upgrade.Runner if job.setup_mode else engine.Runner
+        r = cls(job, lambda k, v: self.post(self.on_engine, k, v), self.stop.is_set)
 
         def done(_):
             self.busy = False
@@ -604,10 +755,12 @@ class App(ctk.CTk):
             self.b_cancel.pack_forget()
             if job.reboot_mode:
                 self.runner = r
-                self.l_step.configure(text="Sẵn sàng. Khởi động lại để bắt đầu cài", text_color=GREEN)
-                self.say("\nLưu mọi việc đang mở rồi bấm nút bên dưới. Máy sẽ vào WinPE, cài Windows và tự chạy tới Desktop.")
-                button(self.pbtns, "Khởi động lại và cài ngay", self._reboot, True, width=240, height=42).pack(side="right")
-                button(self.pbtns, "Hủy, trả máy về như cũ", lambda: self._undo(self.home), height=42).pack(side="right", padx=10)
+                self.say("\nLưu mọi việc đang mở. " + ("Máy sẽ khởi động lại và Windows Setup tự cài tiếp." if job.setup_mode
+                         else "Máy sẽ vào WinPE, cài Windows và tự chạy tới Desktop."))
+                button(self.pbtns, "Khởi động lại ngay", self._reboot, True, width=200, height=42,
+                       fg_color=RED, hover_color="#8C1D17").pack(side="right")
+                button(self.pbtns, "Hủy cài", lambda: self._undo(self.home), width=140, height=42).pack(side="right", padx=10)
+                self._countdown(COUNTDOWN)
             else:
                 self.l_step.configure(text="Đã cài xong Windows", text_color=GREEN)
                 self.say("\nRút USB khi máy khởi động lại để vào Windows mới.")
@@ -619,7 +772,8 @@ class App(ctk.CTk):
             hurt = r.formatting
             self.l_step.configure(text="Cài đặt thất bại" if hurt else "Đã dừng, máy vẫn như cũ", text_color=RED)
             self.say("\n" + m)
-            self.say("\nPhân vùng đích đã bị format, hãy chạy lại cài đặt." if hurt else
+            self.say(("\nWindows cũ đã nằm trong Windows.old, hãy chạy lại cài đặt." if job.mode == "oldkeep" else
+                      "\nPhân vùng đích đã bị format, hãy chạy lại cài đặt.") if hurt else
                      "\nỔ đã bị xóa theo yêu cầu, hãy chạy lại cài đặt." if job.wipe and hasattr(r, "target") else
                      "\nChưa có dữ liệu nào bị xóa, các thay đổi tạm đã được hoàn nguyên.")
             self.b_cancel.pack_forget()
@@ -627,7 +781,19 @@ class App(ctk.CTk):
             self.rescan()
         self.task(r.execute, done, fail)
 
+    def _countdown(self, n):
+        """Đếm ngược rồi tự khởi động lại; bấm Hủy cài (self.runner bị gỡ) là dừng."""
+        if not self.runner or self.page != "progress":
+            return
+        if n <= 0:
+            return self._reboot()
+        self.l_step.configure(text=f"Sắp khởi động lại để cài Windows ({n} giây)", text_color=GREEN)
+        self.pbar.set(n / COUNTDOWN)
+        self.after(1000, lambda: self._countdown(n - 1))
+
     def _reboot(self):
+        if not self.runner and self.page == "progress" and self.busy:
+            return
         self.runner = None
         self.task(engine.reboot)
 
@@ -642,14 +808,16 @@ class App(ctk.CTk):
         self.task(r.rollback, done)
 
     # ---- tùy chọn -----------------------------------------------------
-    def options(self):
-        back = self.install if self.page == "install" else self.home
+    def options(self, back=None):
+        if back is None:
+            back = self.install if self.page == "install" else self.home
         if self.page == "install":
             for k, v in self.keep.items():
                 self.opts[k] = v.get()
         self.page = "options"
         self.clear("Tùy chọn & phần mềm", "Áp dụng tự động ở lần đầu vào Desktop")
         self.back.configure(command=lambda: self._save_opts(back))
+        self._opts_back = back
         bar = ctk.CTkFrame(self.body, fg_color=BG)
         bar.pack(side="bottom", fill="x", pady=(10, 0))
         button(bar, "Lưu tùy chọn", lambda: self._save_opts(back), True, width=180, height=42).pack(side="right")
@@ -674,6 +842,15 @@ class App(ctk.CTk):
             entry(acc, self.v[k], w, show="•" if k in ("password", "telegram_token", "remote_password") else "").grid(
                 row=r, column=c * 2 + 1, sticky="ew", pady=6, padx=(0, 10))
             acc.grid_columnconfigure(c * 2 + 1, weight=1)
+        label(acc, "Cấu hình", 12, MUTED).grid(row=2, column=0, sticky="e", padx=(16, 8), pady=(2, 10))
+        names = list_profiles()
+        cb = combo(acc, names or ["(chưa có cấu hình nào)"], lambda n: self._load_profile(n, back), width=170)
+        cb.set("Chọn để nạp cấu hình...")
+        cb.grid(row=2, column=1, sticky="ew", pady=(2, 10), padx=(0, 10))
+        pr = ctk.CTkFrame(acc, fg_color=CARD)
+        pr.grid(row=2, column=2, columnspan=4, sticky="w", pady=(2, 10))
+        button(pr, "Lưu cấu hình...", self._save_profile, width=130, height=34).pack(side="left", padx=(8, 12))
+        label(pr, "Lưu vào USB (Apps\\profiles), mang sang máy khác chọn lại là xong", 12, MUTED).pack(side="left")
 
         tabs = ctk.CTkTabview(self.body, fg_color=BG, segmented_button_fg_color="#E1E7F2",
                               segmented_button_selected_color=BLUE, segmented_button_selected_hover_color=BLUE_H,
@@ -684,6 +861,21 @@ class App(ctk.CTk):
         t1, t2 = tabs.add("  Tinh chỉnh Windows  "), tabs.add("  Phần mềm tự cài  ")
         paint = lambda name: tabs._segmented_button._buttons_dict[name].configure(text_color="white")
         self.v_tw = {t[0]: ctk.BooleanVar(value=t[0] in o["tweaks"]) for t in tweaks.ALL}
+        head = ctk.CTkFrame(t1, fg_color=BG)
+        head.pack(fill="x", pady=(0, 8))
+        label(head, "Gói tối ưu", 13, weight="bold").pack(side="left", padx=(2, 10))
+        plabel = {n: f"{n}  —  {d}" for n, d, _ in tweaks.PRESETS}
+        self.cb_preset = combo(head, list(plabel.values()), lambda v: self._apply_preset(v.split("  —  ")[0]), width=460)
+        self.cb_preset.pack(side="left")
+        label(head, "Chọn một gói rồi tích thêm/bỏ từng mục nếu cần", 12, MUTED).pack(side="left", padx=12)
+        self._plabel = plabel
+
+        def show_preset(*_):
+            n = tweaks.preset_of(k for k, v in self.v_tw.items() if v.get())
+            self.cb_preset.set(plabel.get(n, tweaks.CUSTOM))
+        for v in self.v_tw.values():
+            v.trace_add("write", show_preset)
+        show_preset()
         self._picker(t1, [(g, [(t[0], t[1] + ("  ⚠" if t[3] else "")) for t in ts]) for g, ts in tweaks.GROUPS],
                      self.v_tw, tweaks.DEFAULT,
                      "⚠ Làm giảm bảo mật, chỉ bật khi thật cần: " + "; ".join(t[1] for t in tweaks.ALL if t[3]))
@@ -697,6 +889,13 @@ class App(ctk.CTk):
         self.cb_office.set(o["office"] if o["office"] in apps.OFFICE else next(iter(apps.OFFICE)))
         self.cb_office.pack(side="left")
         button(bottom, "Tải sẵn về USB", self._precache, height=34).pack(side="right")
+        pre = ctk.CTkFrame(t2, fg_color=BG)
+        pre.pack(side="top", fill="x", pady=(0, 8), before=t2.winfo_children()[0])
+        label(pre, "Bộ chọn sẵn", 13, weight="bold").pack(side="left", padx=(2, 10))
+        for n, ids in apps.PRESETS.items():
+            button(pre, n, lambda ids=ids: [v.set(k in ids) for k, v in self.v_app.items()], width=110,
+                   height=32).pack(side="left", padx=4)
+        label(pre, "hoặc tích từng phần mềm bên dưới", 12, MUTED).pack(side="left", padx=10)
 
         def recolor():
             cur = tabs.get()
@@ -704,6 +903,42 @@ class App(ctk.CTk):
                 b.configure(text_color="white" if n == cur else INK)
         tabs.configure(command=recolor)
         paint("  Tinh chỉnh Windows  ")
+
+    def _apply_preset(self, name):
+        ids = next((t for n, _, t in tweaks.PRESETS if n == name), None)
+        if ids is not None:
+            for k, v in self.v_tw.items():
+                v.set(k in ids)
+
+    def _save_profile(self):
+        self._collect_opts()
+        d = ctk.CTkInputDialog(title="Lưu cấu hình", text="Tên cấu hình (ví dụ: Máy Game, Văn phòng kế toán):")
+        name = (d.get_input() or "").strip()
+        if not name:
+            return
+        keep = {k: v for k, v in self.opts.items() if self.opts.get("remember") or k not in SECRETS}
+        try:
+            if name in list_profiles() and not messagebox.askyesno(APP, f"Đã có cấu hình '{name}'. Ghi đè?", parent=self):
+                return
+            save_profile(name, keep)
+        except (OSError, ToolError) as e:
+            return self.error(f"Không lưu được cấu hình: {e}")
+        messagebox.showinfo(APP, f"Đã lưu cấu hình '{name}'. Lần sau chọn lại ở ô Cấu hình.", parent=self)
+        self.options(self._opts_back)
+
+    def _load_profile(self, name, back):
+        if name not in list_profiles():
+            return
+        try:
+            d = load_profile(name)
+        except ToolError as e:
+            return self.error(str(e))
+        known = set(DEFAULTS) | {"mode", "driver_groups"}
+        self.opts.update({k: v for k, v in d.items() if k in known and not (k in SECRETS and not v)})
+        self.opts["apps"] = [a for a in self.opts.get("apps", []) if a in {x["id"] for x in apps.catalog()}]
+        self.opts["tweaks"] = [t for t in self.opts.get("tweaks", []) if t in {x[0] for x in tweaks.ALL}]
+        self.save()
+        self.options(back)
 
     def _picker(self, tab, groups, vars_, default, note, cached=()):
         low = ctk.CTkFrame(tab, fg_color=BG)
@@ -718,12 +953,14 @@ class App(ctk.CTk):
         grid = ctk.CTkFrame(tab, fg_color=BG)
         grid.pack(fill="both", expand=True)
         for i, (g, its) in enumerate(groups):
-            c = card(grid)
-            c.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
+            outer = card(grid)
+            outer.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
             grid.grid_columnconfigure(i, weight=1, uniform="g")
-            label(c, g, 14, BLUE, "bold").pack(anchor="w", padx=16, pady=(10, 4))
+            label(outer, g, 14, BLUE, "bold").pack(anchor="w", padx=16, pady=(10, 2))
+            c = ctk.CTkScrollableFrame(outer, fg_color=CARD, corner_radius=0, scrollbar_button_color="#D5DBE7")
+            c.pack(fill="both", expand=True, padx=(4, 2), pady=(0, 6))
             for k, t in its:
-                check(c, t + ("  (đã tải)" if k in cached else ""), vars_[k]).pack(anchor="w", padx=16, pady=3)
+                check(c, t + ("  (đã tải)" if k in cached else ""), vars_[k]).pack(anchor="w", padx=8, pady=3)
         grid.grid_rowconfigure(0, weight=1)
         return low
 

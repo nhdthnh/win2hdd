@@ -118,6 +118,37 @@ $Tweaks = [ordered]@{
     faststart = { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' 'HiberbootEnabled' 0 }
     restore = { Enable-ComputerRestore -Drive "$env:SystemDrive\" }
     bitlocker = { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' 'PreventDeviceEncryption' 1 }
+    deskarrange = { Set-Reg 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop' 'FFlags' 1075839525 }   # 0x40200225
+    timesync = {
+        Set-Service w32time -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service w32time -ErrorAction SilentlyContinue
+        & w32tm.exe /config '/manualpeerlist:time.windows.com,0x9 pool.ntp.org,0x9' /syncfromflags:manual /update | Out-Null
+        & w32tm.exe /resync /force | Out-Null
+    }
+    vnformat = {
+        $i = 'HKCU:\Control Panel\International'
+        Set-Reg $i 'sShortDate' 'dd/MM/yyyy' 'String'; Set-Reg $i 'sLongDate' 'dddd, dd MMMM yyyy' 'String'
+        Set-Reg $i 'sShortTime' 'HH:mm' 'String'; Set-Reg $i 'sTimeFormat' 'HH:mm:ss' 'String'; Set-Reg $i 'iTime' '1' 'String'
+    }
+    hiperf = {
+        # Ưu tiên gói Ultimate Performance; bản Home không có thì dùng High performance
+        $g = [regex]::Match((& powercfg.exe /duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 | Out-String), '[0-9a-f-]{36}').Value
+        if ($g) { & powercfg.exe /setactive $g } else { & powercfg.exe /setactive SCHEME_MIN }
+    }
+    gamemode = { Set-Reg 'HKCU:\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 1; Set-Reg 'HKCU:\Software\Microsoft\GameBar' 'AllowAutoGameMode' 1 }
+    gamedvr = { Set-Reg 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0; Set-Reg "$PolWin\GameDVR" 'AllowGameDVR' 0 }
+    mouseaccel = { foreach ($n in 'MouseSpeed', 'MouseThreshold1', 'MouseThreshold2') { Set-Reg 'HKCU:\Control Panel\Mouse' $n '0' 'String' } }
+    visualfx = {
+        Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' 'VisualFXSetting' 2
+        Set-Reg 'HKCU:\Control Panel\Desktop' 'MenuShowDelay' '0' 'String'
+        Set-Reg 'HKCU:\Control Panel\Desktop\WindowMetrics' 'MinAnimate' '0' 'String'
+        Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'EnableTransparency' 0
+    }
+    autorun = {
+        $e = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+        Set-Reg $e 'NoDriveTypeAutoRun' 255; Set-Reg $e 'NoAutorun' 1
+    }
+    pua = { Set-MpPreference -PUAProtection Enabled }
 }
 if ($ListTweaks) { $Tweaks.Keys; return }
 
@@ -135,20 +166,24 @@ $Self = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSComma
 if ($View) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $f = New-Object Windows.Forms.Form -Property @{
-        Text = 'WinRescue - đang hoàn tất cài đặt'; ClientSize = '500,190'; FormBorderStyle = 'FixedDialog'
+        Text = 'WinRescue - đang hoàn tất cài đặt'; ClientSize = '620,170'; FormBorderStyle = 'FixedDialog'
         MaximizeBox = $false; StartPosition = 'CenterScreen'; TopMost = $true; BackColor = 'White'
         Font = New-Object Drawing.Font 'Segoe UI', 10
     }
-    $a = New-Object Windows.Forms.Label -Property @{ Location = '20,18'; Size = '460,28'; Font = New-Object Drawing.Font 'Segoe UI Semibold', 12 }
-    $b = New-Object Windows.Forms.ProgressBar -Property @{ Location = '20,54'; Size = '460,18' }
-    $c = New-Object Windows.Forms.Label -Property @{ Location = '20,84'; Size = '460,96'; ForeColor = 'DimGray' }
-    $f.Controls.AddRange(@($a, $b, $c))
+    $a = New-Object Windows.Forms.Label -Property @{ Location = '20,16'; Size = '580,26'; Font = New-Object Drawing.Font 'Segoe UI Semibold', 12; ForeColor = 'SeaGreen' }
+    $p = New-Object Windows.Forms.Label -Property @{ Location = '20,48'; Size = '580,24'; Font = New-Object Drawing.Font 'Segoe UI', 10.5 }
+    $d = New-Object Windows.Forms.Label -Property @{ Location = '20,74'; Size = '580,22' }
+    $b = New-Object Windows.Forms.ProgressBar -Property @{ Location = '20,102'; Size = '580,16' }
+    $c = New-Object Windows.Forms.Label -Property @{ Location = '20,126'; Size = '580,66'; ForeColor = 'DimGray' }
+    $f.Controls.AddRange(@($a, $p, $d, $b, $c))
     $t = New-Object Windows.Forms.Timer -Property @{ Interval = 700 }
     $t.add_Tick({
         try { $s = [IO.File]::ReadAllText($StatusFile) | ConvertFrom-Json } catch { return }
-        $a.Text = $s.step
+        $a.Text = "✔ Đã cài lại Windows" + $(if ($s.title) { " ($($s.title))" })
+        $p.Text = "① Thiết lập nhanh $($s.d1)/$($s.t1)  —  ② Tối ưu$(if ($s.preset) { ' ' + $s.preset }) $($s.d2)/$($s.t2)  —  ③ Phần mềm $($s.d3)/$($s.t3)"
+        $d.Text = $(if ($s.finished) { $s.step } else { "$($s.step) · $(if ($s.phase -eq 3) { 'đang cài' } else { 'đang làm' })" })
         $b.Value = [Math]::Min(100, [int](100 * $s.n / [Math]::Max(1, $s.total)))
-        $c.Text = "Bước $($s.n)/$($s.total). Đừng tắt máy. Có thể đóng cửa sổ này, việc cài vẫn chạy ngầm."
+        $c.Text = "Đừng tắt máy. Có thể đóng cửa sổ này, việc cài vẫn chạy ngầm."
         if ($s.bad) { $c.Text += "`nChưa được: $($s.bad)" }
         if ($s.finished) { $c.Text = "$($s.summary)`nNhật ký: $Logs\post.log"; $t.Stop() }
     })
@@ -205,25 +240,40 @@ if (Test-Path $StateFile) {
 }
 else { Write-Log "=== WinRescue hoàn tất cài đặt, Windows $([Environment]::OSVersion.Version)" }
 
+# Ba giai đoạn hiện trên cửa sổ tiến độ: 1 thiết lập nhanh, 2 tối ưu, 3 phần mềm
 $script:n = 0
-$script:total = 4 + @($cfg.tweaks).Count + @($cfg.apps).Count
+$script:phase = 1
+$script:done = @{ 1 = 0; 2 = 0; 3 = 0 }
+$script:tot = @{
+    1 = 2 + [int](Test-Path "$PSScriptRoot\wifi\*.xml") + [int]($cfg.computer -and $env:COMPUTERNAME -ne $cfg.computer) +
+        [int]($cfg.remote_password -and $cfg.apps.id -contains 'rustdesk') + [int]($cfg.telegram_token -and $cfg.telegram_chat)
+    2 = @($cfg.tweaks | Where-Object { $Tweaks.Contains($_) }).Count
+    3 = @($cfg.apps).Count
+}
+$script:total = $script:tot[1] + $script:tot[2] + $script:tot[3]
 function Write-Status($Step, $Summary = '') {
-    $j = @{ step = $Step; n = $script:n; total = $script:total; bad = ($bad -join ', '); finished = [bool]$Summary; summary = $Summary } | ConvertTo-Json
+    $j = @{ step = $Step; n = $script:n; total = $script:total; bad = ($bad -join ', '); finished = [bool]$Summary; summary = $Summary
+        title = $cfg.title; preset = $cfg.preset; phase = $script:phase
+        d1 = $script:done[1]; t1 = $script:tot[1]; d2 = $script:done[2]; t2 = $script:tot[2]; d3 = $script:done[3]; t3 = $script:tot[3] } | ConvertTo-Json
     try { [IO.File]::WriteAllText($StatusFile, $j) } catch { }
 }
 function Save-State { [IO.File]::WriteAllText($StateFile, (@{ ok = @($ok); tries = $tries } | ConvertTo-Json)) }
 
-function Invoke-Step($Name, [scriptblock]$Body) {
+function Invoke-Step($Name, [scriptblock]$Body, $Phase = 1) {
     $script:n++
-    if ($ok -contains $Name) { return }
-    Write-Status $Name
-    # Bước đã hai lần làm máy dừng giữa chừng thì bỏ qua để không lặp vô hạn
-    if ($tries[$Name] -ge 2) { Write-Log "BỎ QUA $Name (đã bị ngắt hai lần)"; [void]$bad.Add($Name); return }
-    $tries[$Name] = 1 + $tries[$Name]; Save-State
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    try { & $Body | Out-Null; [void]$ok.Add($Name); Write-Log "OK   $Name ($([int]$sw.Elapsed.TotalSeconds)s)" }
-    catch { [void]$bad.Add($Name); Write-Log "LỖI  $Name ($([int]$sw.Elapsed.TotalSeconds)s): $($_.Exception.Message)" }
-    $tries.Remove($Name); Save-State
+    $script:phase = $Phase
+    try {
+        if ($ok -contains $Name) { return }
+        Write-Status $Name
+        # Bước đã hai lần làm máy dừng giữa chừng thì bỏ qua để không lặp vô hạn
+        if ($tries[$Name] -ge 2) { Write-Log "BỎ QUA $Name (đã bị ngắt hai lần)"; [void]$bad.Add($Name); return }
+        $tries[$Name] = 1 + $tries[$Name]; Save-State
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        try { & $Body | Out-Null; [void]$ok.Add($Name); Write-Log "OK   $Name ($([int]$sw.Elapsed.TotalSeconds)s)" }
+        catch { [void]$bad.Add($Name); Write-Log "LỖI  $Name ($([int]$sw.Elapsed.TotalSeconds)s): $($_.Exception.Message)" }
+        $tries.Remove($Name); Save-State
+    }
+    finally { $script:done[$Phase]++; Write-Status $Name }
 }
 function New-Shortcut($Path, $Target) {
     $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
@@ -307,9 +357,9 @@ if ($cfg.computer -and $env:COMPUTERNAME -ne $cfg.computer) {
 
 # Tinh chỉnh nhanh trước, rồi phần mềm, việc nặng (tính năng Windows, gỡ ứng dụng Store) để cuối
 $slow = 'debloat', 'cortana', 'copilot', 'meetnow', 'onedrive', 'restore', 'legacy', 'smb1', 'netfx3'
-foreach ($t in $cfg.tweaks) { if ($t -notin $slow -and $Tweaks.Contains($t)) { Invoke-Step $t $Tweaks[$t] } }
-foreach ($a in $cfg.apps) { Invoke-Step $a.name { Install-App $a } }
-foreach ($t in $slow) { if ($cfg.tweaks -contains $t) { Invoke-Step $t $Tweaks[$t] } }
+foreach ($t in $cfg.tweaks) { if ($t -notin $slow -and $Tweaks.Contains($t)) { Invoke-Step $t $Tweaks[$t] 2 } }
+foreach ($a in $cfg.apps) { Invoke-Step $a.name { Install-App $a } 3 }
+foreach ($t in $slow) { if ($cfg.tweaks -contains $t) { Invoke-Step $t $Tweaks[$t] 2 } }
 
 $rdId = ''
 $rd = "$env:ProgramFiles\RustDesk\rustdesk.exe"
@@ -378,6 +428,7 @@ $sum = "Xong: $($ok.Count) mục thành công, $($bad.Count) mục lỗi."
 if ($bad.Count) { $sum += " Chưa được: $($bad -join ', ')" }
 Write-Log "=== $sum"
 $script:n = $script:total
+$script:phase = 0
 Write-Status 'HOÀN TẤT CÀI ĐẶT' $sum
 Remove-Item $StateFile -Force -ErrorAction SilentlyContinue
 Unregister-ScheduledTask $TaskName -Confirm:$false -ErrorAction SilentlyContinue
